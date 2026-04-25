@@ -26,6 +26,7 @@ import {
 
 import { useGetActiveAboutQuery } from '../State/AboutApi';
 import { useGetActiveServicesQuery } from '../State/ServiceApi';
+import AiChatBot from '../Components/AiChatBot';
 
 const CountUp = ({ end, duration = 1500, suffix = "+" }) => {
     const [count, setCount] = React.useState(0);
@@ -246,6 +247,7 @@ export default function Welcome({ auth, laravelVersion, phpVersion }) {
                     <BoardSection />
                     <Footer />
                 </Suspense>
+                <AiChatBot />
             </MainLayout>
         </ThemeProvider>
     );

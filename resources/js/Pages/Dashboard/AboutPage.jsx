@@ -2,6 +2,8 @@ import React, { useState, useCallback, useRef } from 'react';
 import { Plus, Edit2, Trash2, Search, Save, X, Building2, Layers, CheckCircle2, Clock, RefreshCcw } from 'lucide-react';
 import { useGetAboutsQuery, useCreateAboutMutation, useUpdateAboutMutation, useDeleteAboutMutation } from '../../State/AboutApi';
 import toast from 'react-hot-toast';
+import AiChatBot from '../../Components/AiChatBot';
+import { Bot } from 'lucide-react';
 
 export default function AboutPage() {
     const [search, setSearch] = useState('');
@@ -45,13 +47,15 @@ export default function AboutPage() {
                     <h1 className="text-3xl font-black text-gray-900 tracking-tight">About Company</h1>
                     <p className="text-gray-500 font-medium text-sm">Manage company information and mission statements.</p>
                 </div>
-                <button
-                    onClick={() => { setEditData(null); setShowForm(true); }}
-                    className="flex items-center gap-2.5 px-6 py-3.5 bg-blue-600 hover:bg-blue-700 text-white text-sm font-bold rounded-2xl shadow-lg shadow-blue-600/20 transition-all"
-                >
-                    <Plus size={18} />
-                    Add About Section
-                </button>
+                <div className="flex gap-4">
+                    <button
+                        onClick={() => { setEditData(null); setShowForm(true); }}
+                        className="flex items-center gap-2.5 px-6 py-3.5 bg-blue-600 hover:bg-blue-700 text-white text-sm font-bold rounded-2xl shadow-lg shadow-blue-600/20 transition-all"
+                    >
+                        <Plus size={18} />
+                        Add About Section
+                    </button>
+                </div>
             </div>
 
             {/* Content Table */}
@@ -157,6 +161,9 @@ export default function AboutPage() {
                     </div>
                 </>
             )}
+
+            {/* AI Bot Integration */}
+            <AiChatBot context="About Management" />
         </div>
     );
 }

@@ -35,6 +35,11 @@ class ProjectRepository
                      ->latest()
                      ->paginate(min($perPage, 100));
     }
+    
+    public function allActive()
+    {
+        return Project::where('status', 'active')->latest()->get();
+    }
 
     /**
      * Find a single project by ID.

@@ -9,6 +9,7 @@ import { contactApi } from './contactApi';
 import { aboutApi } from './AboutApi';
 import { serviceApi } from './ServiceApi';
 import { priceApi } from './PriceApi';
+import { aiApi } from './AiApi';
 
 export const store = configureStore({
     reducer: {
@@ -21,6 +22,7 @@ export const store = configureStore({
         [aboutApi.reducerPath]: aboutApi.reducer,
         [serviceApi.reducerPath]: serviceApi.reducer,
         [priceApi.reducerPath]: priceApi.reducer,
+        [aiApi.reducerPath]: aiApi.reducer,
     },
     middleware: (getDefaultMiddleware) =>
         getDefaultMiddleware().concat(
@@ -31,7 +33,8 @@ export const store = configureStore({
             contactApi.middleware,
             aboutApi.middleware,
             serviceApi.middleware,
-            priceApi.middleware
+            priceApi.middleware,
+            aiApi.middleware
         ),
 });
 

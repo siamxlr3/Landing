@@ -1,0 +1,201 @@
+<?php
+
+namespace App\Services;
+
+use App\Repositories\Eloquent\AiRepository;
+use App\Services\ServiceService;
+use App\Services\AboutService;
+use App\Services\ProjectService;
+use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\Log;
+
+class AiService
+{
+    protected $repository;
+    protected $serviceService;
+    protected $aboutService;
+    protected $projectService;
+    protected $apiKey;
+    protected $model = 'gemini-2.5-flash-lite';
+
+    public function __construct(
+        AiRepository $repository,
+        ServiceService $serviceService,
+        AboutService $aboutService,
+        ProjectService $projectService
+    ) {
+        $this->repository = $repository;
+        $this->serviceService = $serviceService;
+        $this->aboutService = $aboutService;
+        $this->projectService = $projectService;
+        $this->apiKey = env('GEMINI_API_KEY');
+    }
+
+    /**
+     * Get response from Gemini AI.
+     */
+    public function ask(string $message, string $sessionId, ?string $context = null)
+    {
+        // 1. Check Redis Cache for repeated questions
+        $cacheKey = "ai_resp_" . md5($message . $context);
+        $cachedResponse = Cache::get($cacheKey);
+        
+        if ($cachedResponse) {
+            $this->repository->create([
+                'session_id' => $sessionId,
+                'user_message' => $message,
+                'ai_response' => $cachedResponse,
+                'context' => $context
+            ]);
+            return $cachedResponse;
+        }
+
+        // 2. Prepare context-aware prompt
+        $history = $this->repository->getHistory($sessionId);
+        $prompt = $this->buildPrompt($message, $history, $context);
+        
+        try {
+            $response = Http::timeout(30)
+                ->retry(3, 2000)
+                ->post("https://generativelanguage.googleapis.com/v1/models/{$this->model}:generateContent?key={$this->apiKey}", [
+                    'contents' => [['parts' => [['text' => $prompt]]]]
+                ])
+                ->throw();
+
+            $aiResponse = $response->json('candidates.0.content.parts.0.text') ?? "I am processing your request. Please hold.";
+
+            // 3. Persist interaction via Repository
+            $this->repository->create([
+                'session_id' => $sessionId,
+                'user_message' => $message,
+                'ai_response' => $aiResponse,
+                'context' => $context
+            ]);
+
+            // 4. Cache successful result
+            Cache::put($cacheKey, $aiResponse, 120);
+
+            return $aiResponse;
+
+        } catch (\Exception $e) {
+            Log::error("AiService Exception: " . $e->getMessage());
+            
+            $errorMsg = "Systems currently re-calibrating. Please retry shortly.";
+            
+            // Handle Quota/Rate Limit (429) specifically
+            if (str_contains(strtolower($e->getMessage()), '429') || str_contains(strtolower($e->getMessage()), 'quota')) {
+                $errorMsg = "We have reached the free-tier limit for now. Please wait a few minutes before trying again.";
+            }
+            
+            $this->repository->create([
+                'session_id' => $sessionId,
+                'user_message' => $message,
+                'ai_response' => $errorMsg,
+                'context' => $context
+            ]);
+            
+            return $errorMsg;
+        }
+    }
+
+    /**
+     * Build a professional prompt based on context.
+     */
+    protected function buildPrompt(string $message, $history, ?string $context): string
+    {
+        $cmsKnowledge = $this->fetchCmsKnowledge($message, $context);
+
+        $systemInstructions = "You are a helpful and professional assistant for a CMS dashboard. 
+        Your goal is to provide clear, simple information using a specific design pattern.
+        
+        STRICT DESIGN RULES:
+        1. DO NOT use markdown bold (no ** or * symbols).
+        2. Use the '•' character for bullet points.
+        3. Every bullet point MUST start on its own new line.
+        4. The description MUST be on a new line below the title, with two spaces of indentation.
+        5. Use EXACTLY TWO line breaks between each bullet-point group.
+        
+        Example Format:
+        • Service Name
+          Simple description here
+        
+        • Next Service
+          Another simple description
+        
+        TONE & LANGUAGE RULES:
+        1. Use very simple, professional, and friendly words.
+        2. LANGUAGE: If the user asks in Bangla, you MUST answer in Bangla. If they ask in English, answer in English.
+        3. Be brief and helpful.
+        
+        CMS KNOWLEDGE BASE (Use this info to answer):
+        {$cmsKnowledge}
+        
+        Context: " . ($context ?? "General assistance") . ".
+        Follow the design rules strictly. Ensure every bullet and description starts on a fresh line.";
+
+        $historyContext = "";
+        foreach ($history->take(-5) as $chat) { // Only take last 5 for prompt economy
+            $historyContext .= "User: {$chat->user_message}\nAI: {$chat->ai_response}\n";
+        }
+
+        return "{$systemInstructions}\n\nRecent History:\n{$historyContext}\n\nCurrent Question: {$message}";
+    }
+
+    /**
+     * Fetch relevant CMS data to augment the prompt.
+     */
+    protected function fetchCmsKnowledge(string $message, ?string $context): string
+    {
+        $knowledge = "";
+        $message = strtolower($message);
+
+        // 1. Fetch Services if relevant
+        if (preg_match('/\bservices?\b|\boffer\b|\bdo you do\b/i', $message)) {
+            $services = $this->serviceService->getActiveServices();
+            $knowledge .= "\nSERVICES OFFERED:\n";
+            foreach ($services as $s) {
+                $knowledge .= "- {$s->name}: {$s->description}\n";
+            }
+        }
+
+        // 2. Fetch About Info if relevant
+        if (preg_match('/\babout\b.*\b(company|you|us)\b|\bwho are\b/i', $message)) {
+            $about = $this->aboutService->getActiveAbout();
+            if ($about) {
+                $knowledge .= "\nABOUT COMPANY:\n";
+                $knowledge .= "Title: {$about->title}\nDescription: {$about->description}\nYears: {$about->year}\n";
+                if ($about->features) {
+                    $knowledge .= "Core Strengths: " . implode(', ', $about->features) . "\n";
+                }
+            }
+        }
+
+        // 3. Fetch Projects if relevant
+        if (preg_match('/\bprojects?\b|\bportfolio\b|\bwork\b/i', $message)) {
+            $projects = \App\Models\Project::where('status', 'active')->latest()->take(5)->get();
+            $knowledge .= "\nRECENT PROJECTS:\n";
+            foreach ($projects as $p) {
+                $knowledge .= "- {$p->title}: {$p->objective}\n";
+            }
+        }
+
+        return $knowledge;
+    }
+
+    /**
+     * Retrieve history for frontend sync.
+     */
+    public function getHistory(string $sessionId)
+    {
+        return $this->repository->getHistory($sessionId);
+    }
+
+    /**
+     * Reset conversation.
+     */
+    public function reset(string $sessionId)
+    {
+        $this->repository->clearHistory($sessionId);
+    }
+}
