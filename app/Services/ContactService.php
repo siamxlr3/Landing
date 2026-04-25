@@ -51,6 +51,19 @@ class ContactService
     }
 
     /**
+     * Get active contact info with caching.
+     */
+    public function getActiveContact(): ?Contact
+    {
+        $v = $this->getCacheVersion();
+        $cacheKey = "contact_active_v{$v}";
+
+        return Cache::remember($cacheKey, 3600, function () {
+            return Contact::where('status', 'active')->first();
+        });
+    }
+
+    /**
      * Find a contact by ID.
      */
     public function getContact(int $id): ?Contact

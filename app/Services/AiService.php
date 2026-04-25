@@ -17,6 +17,7 @@ class AiService
     protected $aboutService;
     protected $projectService;
     protected $planService;
+    protected $contactService;
     protected $apiKey;
     protected $model = 'gemini-2.5-flash-lite';
 
@@ -25,13 +26,15 @@ class AiService
         ServiceService $serviceService,
         AboutService $aboutService,
         ProjectService $projectService,
-        \App\Services\PlanService $planService
+        \App\Services\PlanService $planService,
+        \App\Services\ContactService $contactService
     ) {
         $this->repository = $repository;
         $this->serviceService = $serviceService;
         $this->aboutService = $aboutService;
         $this->projectService = $projectService;
         $this->planService = $planService;
+        $this->contactService = $contactService;
         $this->apiKey = env('GEMINI_API_KEY');
     }
 
@@ -58,11 +61,20 @@ class AiService
         $history = $this->repository->getHistory($sessionId);
         $prompt = $this->buildPrompt($message, $history, $context);
         
+        // Hard Limit: Truncate prompt if extremely long to avoid token overflow
+        if (strlen($prompt) > 12000) {
+            $prompt = substr($prompt, 0, 12000) . "... [Content truncated]";
+        }
+
         try {
             $response = Http::timeout(30)
                 ->retry(3, 2000)
                 ->post("https://generativelanguage.googleapis.com/v1/models/{$this->model}:generateContent?key={$this->apiKey}", [
-                    'contents' => [['parts' => [['text' => $prompt]]]]
+                    'contents' => [['parts' => [['text' => $prompt]]]],
+                    'generationConfig' => [
+                        'maxOutputTokens' => 400,
+                        'temperature' => 0.7,
+                    ]
                 ])
                 ->throw();
 
@@ -138,7 +150,8 @@ class AiService
         Follow the design rules strictly. Ensure every bullet and description starts on a fresh line.";
 
         $historyContext = "";
-        foreach ($history->take(-5) as $chat) { // Only take last 5 for prompt economy
+        // Reduced history window to 4 items to save tokens
+        foreach ($history->take(-4) as $chat) { 
             $historyContext .= "User: {$chat->user_message}\nAI: {$chat->ai_response}\n";
         }
 
@@ -153,9 +166,9 @@ class AiService
         $knowledge = "";
         $message = strtolower($message);
 
-        // 1. Fetch Services if relevant
+        // 1. Fetch Services - Limit to 3 to avoid token bloat
         if (preg_match('/\bservices?\b|\boffer\b|\bdo you do\b/i', $message)) {
-            $services = $this->serviceService->getActiveServices();
+            $services = $this->serviceService->getActiveServices()->take(3);
             $knowledge .= "\nSERVICES OFFERED:\n";
             foreach ($services as $s) {
                 $knowledge .= "- {$s->name}: {$s->description}\n";
@@ -169,26 +182,38 @@ class AiService
                 $knowledge .= "\nABOUT COMPANY:\n";
                 $knowledge .= "Title: {$about->title}\nDescription: {$about->description}\nYears: {$about->year}\n";
                 if ($about->features) {
-                    $knowledge .= "Core Strengths: " . implode(', ', $about->features) . "\n";
+                    $knowledge .= "Core Strengths: " . implode(', ', array_slice($about->features, 0, 4)) . "\n";
                 }
             }
         }
 
-        // 3. Fetch Projects if relevant
+        // 3. Fetch Projects - Limit to 3 to avoid token bloat
         if (preg_match('/\bprojects?\b|\bportfolio\b|\bwork\b/i', $message)) {
-            $projects = \App\Models\Project::where('status', 'active')->latest()->take(5)->get();
+            $projects = \App\Models\Project::where('status', 'active')->latest()->take(3)->get();
             $knowledge .= "\nRECENT PROJECTS:\n";
             foreach ($projects as $p) {
                 $knowledge .= "- {$p->title}: {$p->objective}\n";
             }
         }
 
-        // 4. Fetch Plans/Packages if relevant
+        // 4. Fetch Plans/Packages - Limit to 3 to avoid token bloat
         if (preg_match('/\bpackages?\b|\bplans?\b|\bprices?\b|\bpricing\b|\bcost\b/i', $message)) {
-            $plans = $this->planService->getActivePlans();
+            $plans = $this->planService->getActivePlans()->take(3);
             $knowledge .= "\nPRICING PACKAGES/PLANS:\n";
             foreach ($plans as $p) {
-                $knowledge .= "- {$p->title}: Monthly Price: {$p->monthly_price}, Yearly Price: {$p->yearly_price}. Description: {$p->description}\n";
+                $knowledge .= "- {$p->title}: Monthly: {$p->monthly_price}, Yearly: {$p->yearly_price}. {$p->description}\n";
+            }
+        }
+
+        // 5. Fetch Contact Info if relevant
+        if (preg_match('/\bcontact\b|\bemail\b|\bphone\b|\bnumber\b|\baddress\b|\blocated\b/i', $message)) {
+            $contact = $this->contactService->getActiveContact();
+            if ($contact) {
+                $knowledge .= "\nOFFICE CONTACT INFO:\n";
+                $knowledge .= "Office: {$contact->office_name}\n";
+                $knowledge .= "Email: {$contact->email}\n";
+                $knowledge .= "Phone: {$contact->phone}\n";
+                $knowledge .= "Address: {$contact->address_line}, {$contact->country}\n";
             }
         }
 
