@@ -16,6 +16,7 @@ class AiService
     protected $serviceService;
     protected $aboutService;
     protected $projectService;
+    protected $planService;
     protected $apiKey;
     protected $model = 'gemini-2.5-flash-lite';
 
@@ -23,12 +24,14 @@ class AiService
         AiRepository $repository,
         ServiceService $serviceService,
         AboutService $aboutService,
-        ProjectService $projectService
+        ProjectService $projectService,
+        \App\Services\PlanService $planService
     ) {
         $this->repository = $repository;
         $this->serviceService = $serviceService;
         $this->aboutService = $aboutService;
         $this->projectService = $projectService;
+        $this->planService = $planService;
         $this->apiKey = env('GEMINI_API_KEY');
     }
 
@@ -114,19 +117,19 @@ class AiService
         2. Use the '•' character for bullet points.
         3. Every bullet point MUST start on its own new line.
         4. The description MUST be on a new line below the title, with two spaces of indentation.
-        5. Use EXACTLY TWO line breaks between each bullet-point group.
+        5. Use EXACTLY ONE line break between every single bullet-point group (NO double spacing).
         
         Example Format:
         • Service Name
           Simple description here
-        
         • Next Service
           Another simple description
         
         TONE & LANGUAGE RULES:
-        1. Use very simple, professional, and friendly words.
-        2. LANGUAGE: If the user asks in Bangla, you MUST answer in Bangla. If they ask in English, answer in English.
-        3. Be brief and helpful.
+        1. Always start with a warm, friendly, and helpful greeting.
+        2. Use very simple, professional, and friendly words.
+        3. LANGUAGE: If the user asks in Bangla, you MUST answer in Bangla. If they ask in English, answer in English.
+        4. Be brief and helpful.
         
         CMS KNOWLEDGE BASE (Use this info to answer):
         {$cmsKnowledge}
@@ -177,6 +180,15 @@ class AiService
             $knowledge .= "\nRECENT PROJECTS:\n";
             foreach ($projects as $p) {
                 $knowledge .= "- {$p->title}: {$p->objective}\n";
+            }
+        }
+
+        // 4. Fetch Plans/Packages if relevant
+        if (preg_match('/\bpackages?\b|\bplans?\b|\bprices?\b|\bpricing\b|\bcost\b/i', $message)) {
+            $plans = $this->planService->getActivePlans();
+            $knowledge .= "\nPRICING PACKAGES/PLANS:\n";
+            foreach ($plans as $p) {
+                $knowledge .= "- {$p->title}: Monthly Price: {$p->monthly_price}, Yearly Price: {$p->yearly_price}. Description: {$p->description}\n";
             }
         }
 
